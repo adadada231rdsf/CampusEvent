@@ -151,14 +151,62 @@ message(message_id PK, student_id, activity_id, kind, content, created_at, is_re
 
 | 要求 | 文件 |
 | --- | --- |
-| 初始 SRS 分析 | `docs/01_需求分析_SRS.md` |
-| 用例说明 | `docs/02_用例说明.md` |
-| 初版 UML 类图 / 时序图 / 用例图 | `docs/diagrams/*.png`（说明见 `docs/03_设计模式与UML说明.md`） |
-| 设计模式决策报告 | `docs/03_设计模式与UML说明.md` 第 3~5 节 |
-| 设计评审签名表 | `docs/04_设计评审表.md` |
-| 回归测试表 | `docs/05_测试用例与回归表.md` |
-| 变更影响分析 | `docs/06_变更影响分析模板.md`（CR 发布后填写） |
+| 初始 SRS 分析 | `docs/01_需求分析_SRS_V2.md` |
+| 用例说明 | `docs/02_用例说明_V2.md` |
+| 初版 UML 类图 / 时序图 / 用例图 | `docs/diagrams/*.png`（说明见 `docs/03_设计模式与UML说明_V2.md`） |
+| 设计模式决策报告 | `docs/03_设计模式与UML说明_V2.md` 第 3~5 节 |
+| 设计评审签名表 | `docs/04_设计评审表_V2.md` |
+| 回归测试表 | `docs/05_测试用例与回归表_V2.md` |
+| 变更影响分析 | `docs/06_变更影响分析_V2.md`（CR 发布后填写） |
 | AI 协作记录 | `AI_DEV_LOG.md` |
-| 项目总结 | `docs/07_项目总结.md` |
-| 实验报告 | `docs/实验二_实验报告_宋逸轩.docx` |
+| 项目总结 | `docs/07_项目总结_V2.md` |
+| 实验报告 | `docs/实验二_实验报告_宋逸轩_V2.docx` |
 | 云部署与访问地址 | `README.md` 第 6 节 |
+
+## 9. v2 增量需求（CR-01 / CR-02）
+
+教师于 2026-11-26 发布两个变更单，本节只记录**新增**的需求项；第 1—8 节的 v1 需求继续有效，除非下文明确说明。
+
+### 9.1 CR-01 年级限定报名
+
+| 编号 | 需求 | 验收标准 |
+| --- | --- | --- |
+| P2-CR01-1 | `Activity.policy_type` 新增取值 `GRADE_LIMITED`（年级限定直接报名） | 管理员可创建该类活动，列表/详情显示「年级限定（大二/大三）」 |
+| P2-CR01-2 | `Student` 新增 `grade`，取值 1—4 | 数据库有 CHECK 约束；登录页显示年级 |
+| P2-CR01-3 | 仅 `grade ∈ {2,3}` 的学生可报名该类活动 | 大二/大三成功；大一/大四被拒绝且提示包含当前年级 |
+| P2-CR01-4 | 该类活动仍遵守名额上限、活动开始时间、禁止重复有效报名 | CR1 补充用例覆盖三条公共约束 |
+| P2-CR01-5 | 原有 `DIRECT` / `APPROVAL` 行为不得改变 | 全量回归通过 |
+
+### 9.2 CR-02 邮件通知
+
+| 编号 | 需求 | 验收标准 |
+| --- | --- | --- |
+| P2-CR02-1 | 报名通过、审核通过、审核拒绝三类事件，在站内信之外同步发送模拟邮件 | 三类事件均产生 `email_log` 记录 |
+| P2-CR02-2 | 邮件记录包含收件人、主题、正文、状态、时间 | `/admin/emails` 页面可查 |
+| P2-CR02-3 | 邮件发送失败必须记录错误，但不得回滚已提交的报名 | 失败后报名状态仍正确，记录为 `FAILED` 并含原因 |
+| P2-CR02-4 | 同一业务事件不得重复发送 | 重复发布同一事件只产生一条记录 |
+| P2-CR02-5 | 邮件逻辑不得写进 `RegistrationService` | 以观察者通道实现，Service 零改动 |
+
+### 9.3 数据约束增量
+
+| 项 | 约束 |
+| --- | --- |
+| `student.grade` | `INTEGER NOT NULL DEFAULT 1 CHECK (grade BETWEEN 1 AND 4)` |
+| `student.email` | `TEXT NOT NULL DEFAULT ''`，用于邮件收件人 |
+| `activity.policy_type` | `CHECK (policy_type IN ('DIRECT','APPROVAL','GRADE_LIMITED'))` |
+| `email_log` | 新增表；`status ∈ ('SENT','FAILED')`；`event_key` 唯一索引 |
+
+### 9.4 交付物索引（v2 更新后）
+
+| 交付物 | 位置 |
+| --- | --- |
+| 需求分析（含本增量） | `docs/01_需求分析_SRS_V2.md` |
+| 用例说明（含新用例） | `docs/02_用例说明_V2.md` |
+| 设计模式与 UML（含 v2 增量设计） | `docs/03_设计模式与UML说明_V2.md` |
+| 设计评审表 | `docs/04_设计评审表_V2.md` |
+| 测试与回归表 | `docs/05_测试用例与回归表_V2.md` |
+| 变更影响分析 | `docs/06_变更影响分析_V2.md` |
+| 项目总结（含可维护性对照） | `docs/07_项目总结_V2.md` |
+| 验收记录 | `docs/08_验收记录_V2.md` |
+| AI 协作记录（v1 + v2） | `AI_DEV_LOG.md` |
+| 实验报告 / 演示 | `docs/实验二_实验报告_宋逸轩_V2.docx`、`docs/实验二_演示_宋逸轩_V2.pptx` |

@@ -2,7 +2,7 @@
 
 - 课程：《软件工程》实验二　CampusEvent
 - 学生：242806010116　宋逸轩
-- 基线：`baseline-v1`（v1 的完整类图与时序图见 `docs/03_设计模式与UML说明_V2.md` 与 `docs/diagrams/`）
+- 基线：`baseline-v1`（v1 的完整类图与时序图见 `docs/03_设计模式与UML说明.md` 与 `docs/diagrams/`）
 - 本文件只说明 **change-v2 新增/改动了什么，以及为什么这样改**
 
 ![v2 增量设计](diagrams/class-diagram-v2-delta.png)

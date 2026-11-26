@@ -8,8 +8,10 @@ from flask import Flask, abort, flash, g, redirect, render_template, request, se
 
 from ..domain import repository as repo
 from ..domain.activity_service import ActivityService, parse_activity_form
-from ..domain.constants import POLICY_LABELS, SealError, ST_APPROVED, ST_PENDING
-from ..domain.notification import NotificationService
+from ..domain.constants import (GRADE_LABELS, POLICY_LABELS, SealError,
+                                 ST_APPROVED, ST_PENDING)
+from ..domain.notification import (AuditChannel, EmailChannel, InboxChannel,
+                                       MockEmailSender, NotificationService)
 from ..domain.policy import policy_labels
 from ..domain.registration_service import RegistrationService
 
@@ -29,7 +31,14 @@ def create_app(config: dict | None = None) -> Flask:
     if config:
         app.config.update(config)
 
-    app.config["NOTIFIER"] = NotificationService()
+    # v2（CR-02）：默认注入邮件通道；设置 CAMPUSEVENT_MAIL_FAIL=1 可模拟邮件服务故障，
+    # 用来演示"邮件失败不影响报名，只留 FAILED 记录"。
+    if os.environ.get("CAMPUSEVENT_MAIL_FAIL") == "1":
+        app.config["NOTIFIER"] = NotificationService(
+            [InboxChannel(), AuditChannel(), EmailChannel(MockEmailSender(fail_all=True))]
+        )
+    else:
+        app.config["NOTIFIER"] = NotificationService()
 
     # ---------- 每请求一个连接 ----------
     def get_conn():
@@ -56,6 +65,7 @@ def create_app(config: dict | None = None) -> Flask:
             "CURRENT": get_current_student(sid),
             "IS_ADMIN": session.get("role") == "admin",
             "POLICY_LABELS": POLICY_LABELS,
+            "GRADE_LABELS": GRADE_LABELS,
             "POLICY_OPTIONS": policy_labels(),
             "STATUSES": ("待审核", "已通过", "已拒绝", "已取消"),
         }
@@ -282,6 +292,19 @@ def create_app(config: dict | None = None) -> Flask:
             flash(e.message, "error")
         return redirect(url_for("admin_approvals"))
 
+    @app.route("/admin/emails")
+    def admin_emails():
+        """v2（CR-02）：查看模拟邮件的发送记录（收件人 / 主题 / 状态 / 时间）。"""
+        require_admin()
+        conn = get_conn()
+        rows = [dict(r) for r in repo.emails(conn)]
+        stats = {
+            "total": repo.count_emails(conn),
+            "sent": repo.count_emails(conn, "SENT"),
+            "failed": repo.count_emails(conn, "FAILED"),
+        }
+        return render_template("admin_emails.html", rows=rows, stats=stats)
+
     @app.errorhandler(403)
     def forbidden(e):
         return render_template("error.html", code=403, message="需要管理员身份"), 403
@@ -291,3 +314,4 @@ def create_app(config: dict | None = None) -> Flask:
         return render_template("error.html", code=404, message="页面或活动不存在"), 404
 
     return app
+

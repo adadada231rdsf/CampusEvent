@@ -4,13 +4,13 @@
 <div class="card">
   <div class="act-head">
     <h2>{{ a.title }}</h2>
-    <span class="badge badge-policy">{{ a.policy_type == 'DIRECT' and '直接报名' or '需审核' }}</span>
+    <span class="badge badge-policy">{{ POLICY_LABELS.get(a.policy_type, a.policy_type) }}</span>
   </div>
   <dl class="detail">
     <dt>类别</dt><dd>{{ a.category }}</dd>
     <dt>时间</dt><dd>{{ a.start_at }}</dd>
     <dt>地点</dt><dd>{{ a.location }}</dd>
-    <dt>报名方式</dt><dd>{{ a.policy_type == 'DIRECT' and '直接报名（提交即通过）' or '需管理员审核（提交后为待审核）' }}</dd>
+    <dt>报名方式</dt><dd>{{ POLICY_LABELS.get(a.policy_type, a.policy_type) }}</dd>
   </dl>
 
   <div class="stats">
@@ -33,7 +33,7 @@
       {% elif a.seats_left > 0 %}
         <form method="post" action="{{ url_for('register', activity_id=a.activity_id) }}" class="inline">
           <button class="btn btn-primary" type="submit">
-            {{ a.policy_type == 'DIRECT' and '立即报名' or '提交报名申请' }}
+            {{ '立即报名' if a.policy_type in ('DIRECT', 'GRADE_LIMITED') else '提交报名申请' }}
           </button>
         </form>
       {% else %}
@@ -72,3 +72,4 @@
   {% endif %}
 </div>
 {% endblock %}
+

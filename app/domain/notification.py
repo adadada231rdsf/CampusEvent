@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import threading
 from abc import ABC, abstractmethod
@@ -77,11 +78,97 @@ class AuditChannel(INotificationChannel):
         return True
 
 
+# ======================= v2 / CR-02：模拟邮件通知 =======================
+
+# 只有这三类业务事件需要额外发邮件（报名通过 / 审核通过 / 审核拒绝）
+EMAIL_EVENTS = {
+    "REGISTERED": ("报名成功通知", "你已成功报名活动「{title}」。"),
+    "APPROVED": ("审核通过通知", "你报名的活动「{title}」已通过审核。"),
+    "REJECTED": ("审核未通过通知", "你报名的活动「{title}」未通过审核：{reason}"),
+}
+
+
+class MockEmailSender:
+    """模拟邮件发送器：不真正联网，只把"发送"这件事做成可观察、可注入故障的对象。
+
+    - 正常情况：返回 True，由 EmailChannel 负责把记录写进 email_log 表；
+    - 故障注入：构造时传 fail_to（收件人关键字）或 fail_all=True，
+      调用 send() 时抛 MailSendError，用于验证"邮件失败不影响报名"。
+    """
+
+    def __init__(self, fail_all: bool = False, fail_to: Optional[str] = None):
+        self.fail_all = fail_all
+        self.fail_to = fail_to
+        self.sent: List[dict] = []      # 内存里的"已发送"轨迹，方便测试断言
+
+    def send(self, recipient: str, subject: str, body: str) -> bool:
+        if self.fail_all or (self.fail_to and self.fail_to in recipient):
+            raise MailSendError(f"模拟邮件服务拒绝投递：{recipient}")
+        self.sent.append({"to": recipient, "subject": subject, "body": body})
+        return True
+
+
+class MailSendError(Exception):
+    """模拟邮件服务异常。"""
+
+
+class EmailChannel(INotificationChannel):
+    """邮件通道（观察者之一）：把业务事件转成邮件并写入 email_log。
+
+    要点：
+    1. 只处理 EMAIL_EVENTS 中的三类事件，其余（如取消、审计）跳过；
+    2. 幂等：以 (学生, 活动, 事件类型, 内容) 生成 event_key，唯一索引保证同一事件只发一次；
+    3. 先写记录再发送，发送失败把该记录标为 FAILED 并写入原因——
+       这样"报名成功但邮件没发出去"可以被查到，而且不会回滚已经提交的报名。
+    """
+
+    name = "email"
+
+    def __init__(self, sender: Optional[MockEmailSender] = None):
+        self.sender = sender or MockEmailSender()
+
+    @staticmethod
+    def _event_key(message) -> str:
+        raw = f"{message.student_id}|{message.activity_id}|{message.kind}|{message.content}"
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+    def deliver(self, conn: sqlite3.Connection, message) -> bool:
+        if message.kind not in EMAIL_EVENTS:
+            return False  # 不是需要发邮件的事件，安静跳过
+
+        student = repo.get_student(conn, message.student_id)
+        if student is None or not student["email"]:
+            return False  # 没有邮箱的学生只走站内信
+
+        subject, _ = EMAIL_EVENTS[message.kind]
+        subject = f"【校园活动】{subject}"
+        body = message.content
+
+        email_id = repo.begin_email(
+            conn,
+            student_id=message.student_id,
+            recipient=student["email"],
+            subject=subject,
+            body=body,
+            event_key=self._event_key(message),
+        )
+        if email_id is None:
+            return False  # 该业务事件已经发过（或正在发），不重复发送
+
+        try:
+            self.sender.send(student["email"], subject, body)
+        except Exception as exc:  # 邮件失败：只记录，不向上抛，避免回滚报名
+            repo.mark_email_failed(conn, email_id, f"{type(exc).__name__}: {exc}")
+            return False
+        return True
+
+
 class NotificationService:
     """发布者。业务侧只调 publish()，不关心有几个通道、每个通道怎么实现。"""
 
     def __init__(self, channels: Optional[List[INotificationChannel]] = None):
-        self._channels = channels or [InboxChannel(), AuditChannel()]
+        # v2（CR-02）：默认通道里加上邮件通道；站内信与审计保持原样
+        self._channels = channels or [InboxChannel(), AuditChannel(), EmailChannel()]
         self._lock = threading.Lock()
         self.failures: List[Dict[str, str]] = []  # 只用于排障与测试断言
 

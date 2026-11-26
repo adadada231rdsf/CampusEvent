@@ -29,7 +29,7 @@
         <td>{{ a.approved }}</td>
         <td>{{ a.pending }}</td>
         <td class="{{ 'warn' if a.seats_left == 0 }}">{{ a.seats_left }}</td>
-        <td><span class="badge badge-policy">{{ a.policy_type == 'DIRECT' and '直接报名' or '需审核' }}</span></td>
+        <td><span class="badge badge-policy">{{ POLICY_LABELS.get(a.policy_type, a.policy_type) }}</span></td>
         <td class="ops">
           <a class="btn btn-small" href="{{ url_for('admin_activity_edit', activity_id=a.activity_id) }}">编辑</a>
           <form method="post" action="{{ url_for('admin_activity_delete', activity_id=a.activity_id) }}" class="inline"
@@ -44,3 +44,4 @@
   {% endif %}
 </div>
 {% endblock %}
+

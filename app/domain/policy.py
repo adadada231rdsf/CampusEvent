@@ -7,8 +7,12 @@
 - 后续新增"班级限定""抽签"等策略，只要加一个类并在 register_policy() 里注册即可，
   Service 一行都不用改。
 
-真正需要"审核"这个动作的只有 ApprovalPolicy，所以接口里多了一个
-requires_approval() 钩子，直接报名的策略直接返回 False。
+v2（CR-01）：新增 GradeLimitedDirectPolicy —— "年级限定直接报名"。
+设计选择说明：
+- 报名状态仍然由 decide() 决定（年级限定活动提交即通过，属于直接报名的变体，所以继承 DirectPolicy）；
+- 年级资格属于"某类活动额外的前置条件"，通过给策略基类的检查方法增加一个 student 参数、
+  由子类覆盖 check() 实现，原有两个策略沿用基类默认行为，一行都没改；
+- RegistrationService 只在调用 check() 时多传一个 student，核心流程（名额、开始时间、重复报名、事务）不变。
 """
 from __future__ import annotations
 
@@ -17,11 +21,14 @@ from typing import Optional
 
 from .constants import (
     ALL_POLICIES,
+    GRADE_LIMITED_ALLOWED,
     POLICY_APPROVAL,
     POLICY_DIRECT,
+    POLICY_GRADE_LIMITED,
     ST_APPROVED,
     ST_PENDING,
     SealError,
+    grade_label,
 )
 
 
@@ -40,7 +47,9 @@ class RegistrationPolicy(ABC):
         """是否需要管理员二次审核。"""
 
     # ---- 公共规则检查（所有策略共享，放在基类里，各实现不用重复写） ----
-    def check(self, *, seats_left: int, capacity: int) -> None:
+    # v2：增加 student 关键字参数（默认 None），原有调用方式保持兼容；
+    # 只有需要校验学生属性的策略（如年级限定）才会用到它。
+    def check(self, *, seats_left: int, capacity: int, student=None) -> None:
         if self.requires_approval():
             # 审核型报名只登记意向，不占名额；满员时连申请都不收
             if seats_left <= 0:
@@ -76,7 +85,37 @@ class ApprovalPolicy(RegistrationPolicy):
         return True
 
 
-_POLICIES = {p.code: p for p in (DirectPolicy(), ApprovalPolicy())}
+class GradeLimitedDirectPolicy(DirectPolicy):
+    """v2 / CR-01：年级限定直接报名。
+
+    - 报名状态与直接报名一致（提交即"已通过"），所以继承 DirectPolicy；
+    - 在公共规则（名额）之后，再校验学生年级必须在 {2, 3} 内；
+    - 不符合时抛 GRADE_NOT_ALLOWED，由上层把提示展示给学生。
+    """
+
+    code = POLICY_GRADE_LIMITED
+    label = "年级限定（大二/大三）"
+
+    def check(self, *, seats_left: int, capacity: int, student=None) -> None:
+        # 先走公共规则：名额、以及后续由 Service 统一做的开始时间/重复报名校验
+        super().check(seats_left=seats_left, capacity=capacity)
+        self.check_student(student)
+
+    @staticmethod
+    def check_student(student) -> None:
+        if student is None:
+            raise SealError("未获取到学生信息，无法校验年级", "STUDENT_REQUIRED")
+        grade = int(student["grade"]) if "grade" in student.keys() else int(student.grade)
+        if grade not in GRADE_LIMITED_ALLOWED:
+            raise SealError(
+                f"该活动仅限大二、大三学生报名，你当前是{grade_label(grade)}学生",
+                "GRADE_NOT_ALLOWED",
+            )
+
+
+_POLICIES = {
+    p.code: p for p in (DirectPolicy(), ApprovalPolicy(), GradeLimitedDirectPolicy())
+}
 
 
 def get_policy(code: Optional[str]) -> RegistrationPolicy:

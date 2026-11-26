@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}邮件记录 · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="act-head">
+    <h2>邮件通知记录</h2>
+    <span class="badge badge-policy">模拟发送（MockEmailSender）</span>
+  </div>
+  <p class="hint">
+    只有「报名通过 / 审核通过 / 审核拒绝」三类事件会额外发邮件；站内消息仍照常写入。
+    发送失败只把状态标为 FAILED 并记录原因，不会回滚已经提交的报名。
+  </p>
+  <div class="stats">
+    <div class="stat"><span class="num">{{ stats.total }}</span><span class="label">全部记录</span></div>
+    <div class="stat"><span class="num">{{ stats.sent }}</span><span class="label">发送成功</span></div>
+    <div class="stat"><span class="num {{ 'warn' if stats.failed }}">{{ stats.failed }}</span><span class="label">发送失败</span></div>
+  </div>
+
+  {% if not rows %}
+    <p class="empty">还没有邮件记录，去给学生报个名试试</p>
+  {% else %}
+  <table class="grid">
+    <thead>
+      <tr><th>#</th><th>学生</th><th>收件人</th><th>主题</th><th>正文</th><th>状态</th><th>时间</th></tr>
+    </thead>
+    <tbody>
+      {% for e in rows %}
+      <tr>
+        <td>{{ e.email_id }}</td>
+        <td>{{ e.student_name or e.student_id }}</td>
+        <td class="mono">{{ e.recipient }}</td>
+        <td>{{ e.subject }}</td>
+        <td class="hint">{{ e.body }}</td>
+        <td>
+          <span class="state {{ 'state-已通过' if e.status == 'SENT' else 'state-已拒绝' }}">{{ e.status }}</span>
+          {% if e.error %}<div class="hint">{{ e.error }}</div>{% endif %}
+        </td>
+        <td class="mono">{{ e.created_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}

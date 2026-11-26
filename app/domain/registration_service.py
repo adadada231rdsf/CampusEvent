@@ -75,7 +75,9 @@ class RegistrationService:
 
             left = int(act["capacity"]) - repo.count_approved(self.conn, activity_id)
             policy = get_policy(act["policy_type"])
-            policy.check(seats_left=left, capacity=int(act["capacity"]))
+            # v2（CR-01）：把学生一并交给策略，年级限定策略据此校验年级；
+            # 直接报名/审核报名策略沿用基类默认实现，忽略该参数，行为不变。
+            policy.check(seats_left=left, capacity=int(act["capacity"]), student=st)
             status = policy.decide(seats_left=left)
             reg_id = repo.insert_registration(self.conn, activity_id, student_id, status)
             left_after = max(0, left - (1 if status == ST_APPROVED else 0))

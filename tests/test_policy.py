@@ -12,8 +12,14 @@ from app.domain.policy import (
 )
 
 
-def test_labels_cover_both_policies():
-    assert policy_labels() == {"DIRECT": "直接报名", "APPROVAL": "需审核"}
+def test_labels_cover_all_policies():
+    # v2（CR-01）：新增年级限定策略，标签表从两项扩展为三项；
+    # 这是一处**有意的**行为变更，原断言 {"DIRECT","APPROVAL"} 已按需求更新。
+    assert policy_labels() == {
+        "DIRECT": "直接报名",
+        "APPROVAL": "需审核",
+        "GRADE_LIMITED": "年级限定（大二/大三）",
+    }
 
 
 def test_get_policy_returns_singletons():

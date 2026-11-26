@@ -25,7 +25,9 @@ from ..domain.entities import Activity, Message, Registration
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS student (
     student_id TEXT PRIMARY KEY,
-    name       TEXT NOT NULL
+    name       TEXT NOT NULL,
+    grade      INTEGER NOT NULL DEFAULT 1 CHECK (grade BETWEEN 1 AND 4),  -- v2 CR-01
+    email      TEXT    NOT NULL DEFAULT ''                                -- v2 CR-02
 );
 
 CREATE TABLE IF NOT EXISTS activity (
@@ -35,7 +37,8 @@ CREATE TABLE IF NOT EXISTS activity (
     start_at    TEXT    NOT NULL,
     location    TEXT    NOT NULL,
     capacity    INTEGER NOT NULL CHECK (capacity > 0),
-    policy_type TEXT    NOT NULL CHECK (policy_type IN ('DIRECT', 'APPROVAL')),
+    policy_type TEXT    NOT NULL
+                CHECK (policy_type IN ('DIRECT', 'APPROVAL', 'GRADE_LIMITED')),
     deleted_at  TEXT              -- 软删除时间；NULL 表示未删除
 );
 
@@ -69,13 +72,87 @@ CREATE TABLE IF NOT EXISTS message (
 );
 
 CREATE INDEX IF NOT EXISTS ix_msg_student ON message(student_id, message_id);
+
+-- v2 CR-02：模拟邮件发送记录。event_key 唯一，保证同一业务事件只发一次
+CREATE TABLE IF NOT EXISTS email_log (
+    email_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id TEXT    NOT NULL,
+    recipient  TEXT    NOT NULL,
+    subject    TEXT    NOT NULL,
+    body       TEXT    NOT NULL,
+    status     TEXT    NOT NULL CHECK (status IN ('SENT', 'FAILED')),
+    error      TEXT    NOT NULL DEFAULT '',
+    event_key  TEXT    NOT NULL,
+    created_at TEXT    NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_email_event ON email_log(event_key);
+CREATE INDEX IF NOT EXISTS ix_email_student ON email_log(student_id, email_id);
 """
 
 SEED_STUDENTS = [
-    ("2024001", "张三"),
-    ("2024002", "李四"),
-    ("2024003", "王五"),
+    # v2：补充 grade（1—4）与 email；"年级限定"活动只允许 2、3 年级
+    ("2024001", "张三", 2, "2024001@campus.edu.cn"),
+    ("2024002", "李四", 3, "2024002@campus.edu.cn"),
+    ("2024003", "王五", 1, "2024003@campus.edu.cn"),
+    ("2024004", "赵六", 4, "2024004@campus.edu.cn"),
 ]
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def migrate_v2(conn: sqlite3.Connection) -> None:
+    """把 baseline-v1 的库平滑升级到 v2（幂等，可重复执行，不删数据）。
+
+    1) student 表补 grade、email 两列（ALTER TABLE ADD COLUMN，SQLite 原生支持）；
+    2) activity 表的 policy_type CHECK 约束要放开 GRADE_LIMITED，
+       SQLite 不能修改 CHECK，只能“建新表 → 拷数据 → 换名”，期间临时关闭外键；
+    3) email_log 由 SCHEMA 里的 CREATE TABLE IF NOT EXISTS 建好。
+    """
+    # ---- 1. student 列 ----
+    cols = _columns(conn, "student")
+    if "grade" not in cols:
+        conn.execute("ALTER TABLE student ADD COLUMN grade INTEGER NOT NULL DEFAULT 1")
+    if "email" not in cols:
+        conn.execute("ALTER TABLE student ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+
+    # ---- 2. activity 的 CHECK 约束 ----
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='activity'"
+    ).fetchone()
+    if row is not None and "GRADE_LIMITED" not in (row["sql"] or ""):
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """CREATE TABLE activity_v2 (
+                       activity_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                       title       TEXT    NOT NULL,
+                       category    TEXT    NOT NULL,
+                       start_at    TEXT    NOT NULL,
+                       location    TEXT    NOT NULL,
+                       capacity    INTEGER NOT NULL CHECK (capacity > 0),
+                       policy_type TEXT    NOT NULL
+                                   CHECK (policy_type IN ('DIRECT', 'APPROVAL', 'GRADE_LIMITED')),
+                       deleted_at  TEXT
+                   )"""
+            )
+            conn.execute(
+                """INSERT INTO activity_v2(activity_id, title, category, start_at, location,
+                                           capacity, policy_type, deleted_at)
+                   SELECT activity_id, title, category, start_at, location,
+                          capacity, policy_type, deleted_at FROM activity"""
+            )
+            conn.execute("DROP TABLE activity")
+            conn.execute("ALTER TABLE activity_v2 RENAME TO activity")
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -84,6 +161,7 @@ def connect(path: str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    migrate_v2(conn)
     return conn
 
 
@@ -93,8 +171,16 @@ def now() -> str:
 
 # ---------------- 学生 ----------------
 def ensure_students(conn: sqlite3.Connection) -> None:
+    """写入演示学生（含 v2 的年级与邮箱）；已存在的行补全 grade/email。"""
     conn.executemany(
-        "INSERT OR IGNORE INTO student(student_id, name) VALUES (?, ?)", SEED_STUDENTS
+        """INSERT OR IGNORE INTO student(student_id, name, grade, email)
+           VALUES (?, ?, ?, ?)""",
+        SEED_STUDENTS,
+    )
+    conn.executemany(
+        """UPDATE student SET grade = ?, email = ?
+             WHERE student_id = ? AND (grade IS NULL OR email = '')""",
+        [(g, e, sid) for sid, _name, g, e in SEED_STUDENTS],
     )
 
 
@@ -272,3 +358,59 @@ def unread_count(conn: sqlite3.Connection, student_id: str) -> int:
 
 def mark_all_read(conn: sqlite3.Connection, student_id: str) -> None:
     conn.execute("UPDATE message SET is_read = 1 WHERE student_id = ?", (student_id,))
+
+
+# ---------------- 邮件记录（v2 / CR-02） ----------------
+def begin_email(
+    conn: sqlite3.Connection,
+    student_id: str,
+    recipient: str,
+    subject: str,
+    body: str,
+    event_key: str,
+) -> Optional[int]:
+    """先占位插入一条 SENT 记录，返回 email_id；同一 event_key 已存在时返回 None。
+
+    先插入再发送，是为了让"发送失败"也有记录可查；幂等由 ux_email_event 唯一索引保证。
+    """
+    cur = conn.execute(
+        """INSERT OR IGNORE INTO email_log(student_id, recipient, subject, body,
+                                           status, error, event_key, created_at)
+           VALUES (?, ?, ?, ?, 'SENT', '', ?, ?)""",
+        (student_id, recipient, subject, body, event_key, now()),
+    )
+    if cur.rowcount == 0:
+        return None
+    return int(cur.lastrowid)
+
+
+def mark_email_failed(conn: sqlite3.Connection, email_id: int, error: str) -> None:
+    conn.execute(
+        "UPDATE email_log SET status = 'FAILED', error = ? WHERE email_id = ?",
+        (error, email_id),
+    )
+
+
+def emails(conn: sqlite3.Connection, limit: int = 100):
+    return conn.execute(
+        """SELECT e.*, s.name AS student_name
+             FROM email_log e LEFT JOIN student s ON s.student_id = e.student_id
+            ORDER BY e.email_id DESC LIMIT ?""",
+        (limit,),
+    ).fetchall()
+
+
+def email_by_event(conn: sqlite3.Connection, event_key: str):
+    return conn.execute(
+        "SELECT * FROM email_log WHERE event_key = ?", (event_key,)
+    ).fetchone()
+
+
+def count_emails(conn: sqlite3.Connection, status: Optional[str] = None) -> int:
+    if status is None:
+        row = conn.execute("SELECT COUNT(*) AS n FROM email_log").fetchone()
+    else:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM email_log WHERE status = ?", (status,)
+        ).fetchone()
+    return int(row["n"])

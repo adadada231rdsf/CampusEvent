@@ -14,6 +14,8 @@ from .constants import POLICY_APPROVAL, POLICY_LABELS
 class Student:
     student_id: str
     name: str
+    grade: int = 1                 # v2（CR-01）：年级 1—4
+    email: str = ""                # v2（CR-02）：邮件通知收件地址
 
 
 @dataclass
@@ -24,7 +26,7 @@ class Activity:
     start_at: str          # 'YYYY-MM-DD HH:MM'
     location: str
     capacity: int
-    policy_type: str       # 'DIRECT' | 'APPROVAL'
+    policy_type: str       # 'DIRECT' | 'APPROVAL' | 'GRADE_LIMITED'
 
     @property
     def policy_label(self) -> str:

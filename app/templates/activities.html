@@ -22,7 +22,7 @@
 <div class="card activity">
   <div class="act-head">
     <h3><a href="{{ url_for('activity_detail', activity_id=a.activity_id) }}">{{ a.title }}</a></h3>
-    <span class="badge badge-policy">{{ a.policy_type == 'DIRECT' and '直接报名' or '需审核' }}</span>
+    <span class="badge badge-policy">{{ POLICY_LABELS.get(a.policy_type, a.policy_type) }}</span>
   </div>
   <dl class="detail">
     <dt>类别</dt><dd>{{ a.category }}</dd>
@@ -46,7 +46,7 @@
     {% elif a.seats_left > 0 %}
       <form method="post" action="{{ url_for('register', activity_id=a.activity_id) }}" class="inline">
         <button class="btn btn-primary btn-small" type="submit">
-          {{ a.policy_type == 'DIRECT' and '立即报名' or '提交申请' }}
+          {{ '立即报名' if a.policy_type in ('DIRECT', 'GRADE_LIMITED') else '提交申请' }}
         </button>
       </form>
     {% else %}

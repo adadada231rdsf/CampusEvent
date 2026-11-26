@@ -45,8 +45,21 @@ def _table(slide, rows, x, y, w, h, col_w=None):
     return tbl
 
 
+def _renumber(slide, old, new):
+    """把页脚页码文本框从 old 改成 new（v1 的 deploy/ai 页写死了 12/13）。"""
+    for sh in slide.shapes:
+        if sh.has_text_frame and sh.text_frame.text.strip() == old:
+            para = sh.text_frame.paragraphs[0]
+            if para.runs:
+                para.runs[0].text = new
+                for r in para.runs[1:]:
+                    r.text = ""
+            return True
+    return False
+
+
 def slide_cr01(prs):
-    s = M.page(prs, "CHANGE · CR-01", "年级限定报名：新增一个策略类，核心流程只改 1 行", "14")
+    s = M.page(prs, "CHANGE · CR-01", "年级限定报名：新增一个策略类，核心流程只改 1 行", "12")
 
     M.card(s, 0.75, 1.85, 6.15, 3.05, top_color=ACCENT)
     M.text(s, 0.98, 2.02, 5.7, 0.35, "要求", size=13, bold=True, color=ACCENT)
@@ -78,7 +91,7 @@ def slide_cr01(prs):
 
 
 def slide_cr02(prs):
-    s = M.page(prs, "CHANGE · CR-02", "邮件通知：新增观察者，业务代码零改动", "15")
+    s = M.page(prs, "CHANGE · CR-02", "邮件通知：新增观察者，业务代码零改动", "13")
 
     M.text(s, 0.75, 1.8, 11.9, 0.4,
            "三类事件（报名通过 / 审核通过 / 拒绝）→ 站内信 + 模拟邮件；失败只留痕，不回滚报名；同一事件只发一次。",
@@ -105,7 +118,7 @@ def slide_cr02(prs):
 
 
 def slide_metrics(prs):
-    s = M.page(prs, "CHANGE · METRICS", "变更后的账：3 个类、每类 ≤3 行、回归 81 条全绿", "16")
+    s = M.page(prs, "CHANGE · METRICS", "变更后的账：3 个类、每类 ≤3 行、回归 81 条全绿", "14")
     rows = [
         ("3.7 对照指标", "baseline-v1", "change-v2"),
         ("新增类数", "—（基线）", "3（策略 1 + 通道 1 + 发送器 1）"),
@@ -143,7 +156,7 @@ def main() -> None:
     M.slide_observer(prs)
     M.slide_diagram(prs, "CLASS DIAGRAM", "类图：实体只带数据，规则在服务与策略里", "07",
                     BASE / "docs" / "diagrams" / "class-diagram-v1.png",
-                    "实线继承 / 虚线依赖；v2 的增量见第 14—15 页")
+                    "实线继承 / 虚线依赖；v2 的增量见第 12—14 页")
     M.slide_diagram(prs, "SEQUENCE · REGISTER", "报名时序：四条拒绝分支 + 提交后通知", "08",
                     BASE / "docs" / "diagrams" / "seq-register.png",
                     "通知发生在 COMMIT 之后，失败不回头改状态")
@@ -156,7 +169,9 @@ def main() -> None:
     slide_cr02(prs)
     slide_metrics(prs)
     M.slide_deploy(prs)
+    _renumber(prs.slides[-1], "12", "15")
     M.slide_ai(prs)
+    _renumber(prs.slides[-1], "13", "16")
     M.slide_end(prs)
 
     M.OUT = OUT
